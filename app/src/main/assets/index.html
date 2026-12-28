@@ -15,7 +15,7 @@
   <main class="max-w-xl mx-auto space-y-4">
     <header class="bg-[#1f3a2b] text-white rounded-2xl p-4 shadow">
       <h1 class="text-xl font-extrabold">Permetlé-kalkulátor</h1>
-      <p class="text-xs text-emerald-200 mt-0.5">Mobilra szabott dózisszámító · Helyi mentéssel</p>
+      <p class="text-xs text-emerald-200 mt-0.5">Mobilra szabott dózisszámító · Saját szerekkel és helyi mentéssel</p>
     </header>
 
     <section class="card p-4 shadow-sm space-y-4">
@@ -55,6 +55,33 @@
       <div class="text-xs mt-3 text-emerald-300">Az extrém fertőzött szint a megadott sáv felső határa. Afölé ne menj.</div>
     </section>
 
+    <details class="card p-4 shadow-sm">
+      <summary class="text-sm font-bold cursor-pointer">Saját vegyszer hozzáadása / kezelése</summary>
+      <div class="mt-3 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <input id="customName" type="text" placeholder="Szer neve (pl. Bordói lé)" class="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          <input id="customTarget" type="text" placeholder="Cél / hatóanyag" class="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          <select id="customUnit" class="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+            <option value="ml">ml / 10 L</option>
+            <option value="g">g / 10 L</option>
+          </select>
+          <div class="grid grid-cols-3 gap-1.5">
+            <input id="doseMild" type="number" step="0.1" min="0" placeholder="Enyhe" class="px-2 py-2 rounded-xl border border-slate-300 text-sm" />
+            <input id="doseMed" type="number" step="0.1" min="0" placeholder="Fert." class="px-2 py-2 rounded-xl border border-slate-300 text-sm" />
+            <input id="doseHigh" type="number" step="0.1" min="0" placeholder="Extrém" class="px-2 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" id="addCustomBtn" class="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-sm font-bold">Mentés a listába</button>
+          <button type="button" id="exportBtn" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold">JSON export</button>
+          <label class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">
+            JSON import <input id="importFile" type="file" accept="application/json" class="hidden" />
+          </label>
+        </div>
+        <div id="customList" class="space-y-1.5 text-xs"></div>
+      </div>
+    </details>
+
     <section class="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-3.5 text-xs leading-relaxed">
       <strong>NÉBIH ellenőrzés:</strong> Mindig ellenőrizd az engedélyokiratot, az ÉVI/MVI várakozási időket és a tankkeverék-kompatibilitást:
       <a href="https://novenyvedoszer.nebih.gov.hu/Engedelykereso/kereso" target="_blank" rel="noopener" class="underline font-bold">novenyvedoszer.nebih.gov.hu</a>
@@ -62,7 +89,7 @@
   </main>
 
   <script>
-    const DOSE_TABLE = [
+    const BASE_DOSE_TABLE = [
       { name: 'Amistar Spray', target: 'lisztharmat, rozsda, peronoszpóra, szürkepenész', unit: 'ml', levels: [10, 10, 10] },
       { name: 'Champion Gold (réz)', target: 'gombabetegségek, megelőzés', unit: 'g', levels: [30, 35, 40] },
       { name: 'Champion WG (réz)', target: 'peronoszpóra, megelőzés', unit: 'g', levels: [20, 20, 20] },
@@ -80,10 +107,14 @@
       { name: 'Thiovit Jet (kén)', target: 'lisztharmat', unit: 'g', levels: [25, 37.5, 50] },
       { name: 'Topas 100 EC', target: 'lisztharmat, levélfoltosság', unit: 'ml', levels: [5, 5, 5] },
       { name: 'Zoom 11 SC', target: 'takácsatka', unit: 'ml', levels: [5, 5, 5] }
-    ].sort((a, b) => a.name.localeCompare(b.name, 'hu', { sensitivity: 'base' }));
+    ];
 
     const LEVELS = ['Enyhe / megelőző', 'Fertőzött', 'Extrém fertőzött'];
     const STORAGE_KEY = 'permetle_mobil_state_v1';
+    const CUSTOM_KEY = 'permetle_custom_products_v1';
+
+    let customProducts = [];
+    let doseTable = [];
     let selectedIdx = -1;
     let levelIdx = 1;
     let waterL = 10;
@@ -92,6 +123,55 @@
     const suggestBox = document.getElementById('suggestBox');
     const toggleBtn = document.getElementById('toggleBtn');
     const waterInput = document.getElementById('waterInput');
+
+    function rebuildTable() {
+      const merged = [
+        ...BASE_DOSE_TABLE.map(x => ({ ...x, custom: false })),
+        ...customProducts.map(x => ({ ...x, custom: true }))
+      ];
+      merged.sort((a, b) => a.name.localeCompare(b.name, 'hu', { sensitivity: 'base' }));
+      doseTable = merged;
+    }
+
+    function loadCustomProducts() {
+      try {
+        const raw = localStorage.getItem(CUSTOM_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        customProducts = Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        customProducts = [];
+      }
+      rebuildTable();
+      renderCustomList();
+    }
+
+    function saveCustomProducts() {
+      localStorage.setItem(CUSTOM_KEY, JSON.stringify(customProducts));
+      rebuildTable();
+      renderCustomList();
+    }
+
+    function renderCustomList() {
+      const box = document.getElementById('customList');
+      if (!customProducts.length) {
+        box.innerHTML = '<div class="text-slate-500">Még nincs saját vegyszer elmentve.</div>';
+        return;
+      }
+      box.innerHTML = customProducts.map((p, i) => `
+        <div class="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
+          <span><strong>${p.name}</strong> (${p.levels.join('/')} ${p.unit}/10L)</span>
+          <button type="button" data-del="${i}" class="del-custom text-red-700 font-bold px-2">Törlés</button>
+        </div>
+      `).join('');
+      box.querySelectorAll('.del-custom').forEach(btn => {
+        btn.addEventListener('click', () => {
+          customProducts.splice(Number(btn.dataset.del), 1);
+          selectedIdx = -1;
+          saveCustomProducts();
+          render();
+        });
+      });
+    }
 
     function saveLocalState() {
       try {
@@ -109,11 +189,10 @@
           waterL = s.waterL;
           waterInput.value = waterL;
         }
-        if (typeof s.selectedIdx === 'number' && s.selectedIdx >= 0 && s.selectedIdx < DOSE_TABLE.length) {
-          selectedIdx = s.selectedIdx;
-          prodInput.value = DOSE_TABLE[selectedIdx].name;
-        } else if (typeof s.prodText === 'string') {
+        if (typeof s.prodText === 'string') {
           prodInput.value = s.prodText;
+          const hit = doseTable.findIndex(d => d.name === s.prodText);
+          if (hit >= 0) selectedIdx = hit;
         }
       } catch (_) {}
     }
@@ -125,13 +204,13 @@
 
     function renderSuggestions(query) {
       const q = String(query || '').trim().toLowerCase();
-      const items = DOSE_TABLE.map((d, i) => ({ d, i }))
+      const items = doseTable.map((d, i) => ({ d, i }))
         .filter(({ d }) => !q || d.name.toLowerCase().includes(q) || d.target.toLowerCase().includes(q));
 
       suggestBox.innerHTML = items.length
         ? items.map(({ d, i }) => `
             <button type="button" data-idx="${i}" class="s-item w-full text-left px-3.5 py-2.5 text-sm hover:bg-emerald-50 border-b border-slate-100 last:border-b-0">
-              <div class="font-bold text-slate-900">${d.name}</div>
+              <div class="font-bold text-slate-900">${d.name} ${d.custom ? '<span class="text-xs text-emerald-700">(saját)</span>' : ''}</div>
               <div class="text-xs text-slate-500">${d.target}</div>
             </button>
           `).join('')
@@ -147,9 +226,9 @@
     }
 
     function selectProduct(idx) {
-      if (idx < 0 || idx >= DOSE_TABLE.length) return;
+      if (idx < 0 || idx >= doseTable.length) return;
       selectedIdx = idx;
-      prodInput.value = DOSE_TABLE[idx].name;
+      prodInput.value = doseTable[idx].name;
       suggestBox.classList.add('hidden');
       saveLocalState();
       render();
@@ -162,7 +241,7 @@
       `).join('');
       lvlWrap.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { levelIdx = Number(b.dataset.l); saveLocalState(); render(); }));
 
-      const prod = selectedIdx >= 0 ? DOSE_TABLE[selectedIdx] : null;
+      const prod = selectedIdx >= 0 ? doseTable[selectedIdx] : null;
       document.getElementById('prodMeta').textContent = prod
         ? `${prod.target} · ${LEVELS.map((n, i) => `${n}: ${String(prod.levels[i]).replace('.', ',')} ${prod.unit}/10L`).join(' · ')}`
         : 'Válassz szert a listából, vagy írd be a nevét és nyomj Entert.';
@@ -185,13 +264,57 @@
       }
     }
 
+    document.getElementById('addCustomBtn').addEventListener('click', () => {
+      const name = document.getElementById('customName').value.trim();
+      const target = document.getElementById('customTarget').value.trim() || 'saját tétel';
+      const unit = document.getElementById('customUnit').value === 'g' ? 'g' : 'ml';
+      const d0 = Math.max(0, Number(document.getElementById('doseMild').value) || 0);
+      const d1 = Math.max(0, Number(document.getElementById('doseMed').value) || d0);
+      const d2 = Math.max(0, Number(document.getElementById('doseHigh').value) || d1);
+      if (!name) return;
+
+      const idx = customProducts.findIndex(x => x.name.toLowerCase() === name.toLowerCase());
+      const entry = { name, target, unit, levels: [d0, d1, d2] };
+      if (idx >= 0) customProducts[idx] = entry;
+      else customProducts.push(entry);
+
+      saveCustomProducts();
+      const hit = doseTable.findIndex(x => x.name === name);
+      if (hit >= 0) selectProduct(hit);
+    });
+
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(customProducts, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'sajat-vegyszerek.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+
+    document.getElementById('importFile').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(String(reader.result || '[]'));
+          if (Array.isArray(data)) {
+            customProducts = data;
+            saveCustomProducts();
+          }
+        } catch (_) {}
+      };
+      reader.readAsText(file);
+    });
+
     prodInput.addEventListener('focus', () => renderSuggestions(prodInput.value));
     prodInput.addEventListener('input', () => { selectedIdx = -1; saveLocalState(); renderSuggestions(prodInput.value); render(); });
     prodInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
         const q = prodInput.value.trim().toLowerCase();
-        const hit = DOSE_TABLE.findIndex(d => d.name.toLowerCase().includes(q));
+        const hit = doseTable.findIndex(d => d.name.toLowerCase().includes(q));
         if (hit >= 0) selectProduct(hit);
       } else if (e.key === 'Escape') {
         suggestBox.classList.add('hidden');
@@ -207,6 +330,7 @@
     waterInput.addEventListener('input', () => { waterL = Number(waterInput.value) || 0; saveLocalState(); render(); });
     document.querySelectorAll('.w-btn').forEach(b => b.addEventListener('click', () => { waterL = Number(b.dataset.w); waterInput.value = waterL; saveLocalState(); render(); }));
 
+    loadCustomProducts();
     loadLocalState();
     render();
   </script>
